@@ -15,3 +15,7 @@ venv/
 
 # Azure deployment state (contains generated secrets)
 infra/.deploy-state
+
+# TLC output
+spec/states/
+*_TTrace_*

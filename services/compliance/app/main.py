@@ -120,8 +120,8 @@ async def _handle_event(event: dict[str, Any]) -> None:
     """Apply a policy event to this service's own view of the fleet.
 
     Exactly one replica runs this per event, because all replicas join the same
-    consumer group. The write is an upsert regardless, so a redelivery after a
-    failed acknowledgement is harmless.
+    consumer group. Events can still be redelivered or handled out of order, so each
+    write ignores stale versions and deletes are final.
     """
     event_type = event.get("type")
     payload = event.get("payload") or {}
@@ -140,12 +140,15 @@ async def _handle_event(event: dict[str, Any]) -> None:
             ON CONFLICT (policy_id) DO UPDATE SET
                 name         = EXCLUDED.name,
                 target_group = EXCLUDED.target_group,
-                -- Never move an expectation backwards; a redelivered older
-                -- event must not undo a newer rollout.
-                version      = GREATEST(policy_expectations.version, EXCLUDED.version),
+                version      = EXCLUDED.version,
                 settings     = EXCLUDED.settings,
                 active       = TRUE,
                 received_at  = now()
+            -- Events can arrive late or out of order across replicas. Ignore
+            -- anything older than what is stored, and never revive a deleted
+            -- policy (see spec/PolicyRollout.tla).
+            WHERE policy_expectations.active
+              AND EXCLUDED.version >= policy_expectations.version
             """,
             policy_id,
             payload.get("name", "unnamed"),
@@ -165,9 +168,21 @@ async def _handle_event(event: dict[str, Any]) -> None:
             },
         )
     elif event_type == POLICY_DELETED:
+        # Insert a tombstone if the delete is applied before the publish.
         await pool.execute(
-            "UPDATE policy_expectations SET active = FALSE WHERE policy_id = $1",
+            """
+            INSERT INTO policy_expectations
+                (policy_id, name, target_group, version, settings, active, received_at)
+            VALUES ($1, $2, $3, $4, $5::jsonb, FALSE, now())
+            ON CONFLICT (policy_id) DO UPDATE SET
+                active  = FALSE,
+                version = GREATEST(policy_expectations.version, EXCLUDED.version)
+            """,
             policy_id,
+            payload.get("name", "unnamed"),
+            payload.get("target_group", "default"),
+            int(payload.get("version", 1)),
+            json.dumps(payload.get("settings", {})),
         )
         logger.info("retired policy expectation", extra={"context": {"policy_id": policy_id}})
     else:
