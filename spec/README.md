@@ -40,7 +40,8 @@ Needs Java and `tla2tools.jar` from the TLA+ releases page. From this directory:
     java -cp tla2tools.jar tlc2.TLC -config Original.cfg PolicyRollout.tla   # prints a counterexample
     java -cp tla2tools.jar tlc2.TLC -config Fixed.cfg PolicyRollout.tla      # no errors
 
-`Fixed.cfg` covers 2 replicas, 3 events and 2 failures.
+`Fixed.cfg` covers 3 replicas, 4 events and 2 failures (132,517 distinct states, about 25 s on 2 cores).
+`Original.cfg` uses 2 replicas and 3 events, which is enough to show the bugs.
 
 ## Not covered
 
